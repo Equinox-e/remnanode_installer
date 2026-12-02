@@ -78,7 +78,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 [[ ! -L $project_dir ]] || fail "Каталог $project_dir должен быть обычным каталогом."
-mkdir -p -- "$project_dir"
+mkdir -p -m 700 -- "$project_dir"
 [[ $(stat -c '%u' -- "$project_dir") == 0 ]] ||
     fail "Владельцем $project_dir должен быть root."
 if (( 8#$(stat -c '%a' -- "$project_dir") & 0022 )); then
