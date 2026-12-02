@@ -6,7 +6,9 @@ umask 077
 project_dir=/opt/remnanode
 compose_file="$project_dir/docker-compose.yml"
 candidate=
-docker_installer=
+progress_log=
+animation_pid=
+animation_label=
 engine=(docker --host unix:///var/run/docker.sock)
 
 fail() {
@@ -14,31 +16,91 @@ fail() {
     exit 1
 }
 
+stop_animation() {
+    if [[ -n $animation_pid ]]; then
+        kill "$animation_pid" 2>/dev/null || true
+        wait "$animation_pid" 2>/dev/null || true
+        animation_pid=
+        printf '\r%s...\n' "$animation_label" >&2
+    fi
+}
+
+run_animated() {
+    animation_label=$1
+    shift
+    if [[ ! -t 2 ]]; then
+        printf '%s...\n' "$animation_label" >&2
+        ( "$@" )
+        return
+    fi
+
+    (
+        while :; do
+            for dots in . .. ...; do
+                printf '\r%s%-3s' "$animation_label" "$dots" >&2
+                sleep 0.35
+            done
+        done
+    ) &
+    animation_pid=$!
+
+    local result=0
+    ( "$@" ) >"$progress_log" 2>&1 || result=$?
+    stop_animation
+    if (( result != 0 )); then
+        cat -- "$progress_log" >&2
+    fi
+    return "$result"
+}
+
 cleanup() {
+    stop_animation
     if [[ -n $candidate ]]; then rm -f -- "$candidate"; fi
-    if [[ -n $docker_installer ]]; then rm -f -- "$docker_installer"; fi
+    if [[ -n $progress_log ]]; then rm -f -- "$progress_log"; fi
 }
 
 read_compose() (
     tty_settings=$(stty -g <&3) || exit 1
-    trap 'stty "$tty_settings" <&3' EXIT
+    trap 'printf "\e[?2004l" >&3; stty "$tty_settings" <&3' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
 
-    # Noncanonical mode preserves lines longer than the TTY's canonical buffer.
+    # Bracketed paste distinguishes Enter from newlines inside the pasted YAML.
     stty -echo -echonl -icanon min 1 time 0 <&3 || exit 1
+    printf '\e[?2004h' >&3
+    paste_start=$'\e[200~'
+    paste_end=$'\e[201~'
+    paste_state=waiting
     receiving=false
     printf '%s\n' \
         '[1/5] Вставьте содержимое docker-compose.yml из панели Remnawave.' \
-        'После YAML введите END на отдельной строке и нажмите Enter. Ввод скрыт.' >&2
+        'После вставки нажмите Enter. Ввод скрыт.' >&2
     while IFS= read -r line <&3; do
-        if [[ $line == END ]]; then
+        case $paste_state in
+            waiting)
+                [[ -n $line ]] || exit 0
+                if [[ $line != "$paste_start"* ]]; then
+                    printf '%s\n' 'Терминал не обозначил границы вставки. Нажмите Ctrl+C и повторите в терминале с поддержкой bracketed paste.' >&2
+                    paste_state=unsupported
+                    continue
+                fi
+                line=${line#"$paste_start"}
+                paste_state=pasting
+                ;;
+            unsupported)
+                continue
+                ;;
+        esac
+
+        if [[ $line == *"$paste_end" ]]; then
+            line=${line%"$paste_end"}
+            if [[ -n $line ]]; then printf '%s\n' "$line" || exit 1; fi
             exit 0
         fi
         printf '%s\n' "$line" || exit 1
         if [[ $receiving == false && $line =~ [^[:space:]] ]]; then
-            printf '%s\n' 'YAML поступает ... Завершите вставку строкой END.' >&2
+            printf '%s\n' 'YAML поступает ...' >&2
             receiving=true
         fi
     done
@@ -48,20 +110,21 @@ read_compose() (
 ensure_docker() {
     if ! command -v docker >/dev/null 2>&1; then
         printf '%s\n' 'Устанавливаю Docker Engine и Compose из официального источника Docker.'
-        docker_installer=$(mktemp)
-        curl --proto '=https' -fsSL --retry 3 https://get.docker.com -o "$docker_installer"
-        sh "$docker_installer"
+        docker_installer=$(mktemp) || return 1
+        trap 'rm -f -- "$docker_installer"' EXIT
+        curl --proto '=https' -fsSL --retry 3 https://get.docker.com -o "$docker_installer" || return 1
+        sh "$docker_installer" || return 1
     fi
 
     if ! "${engine[@]}" compose version >/dev/null 2>&1; then
         command -v apt-get >/dev/null 2>&1 ||
             fail 'Для установленного Docker нужен плагин Docker Compose V2.'
         printf '%s\n' 'Устанавливаю плагин Docker Compose V2.'
-        apt-get update
+        apt-get update || return 1
         if apt-cache show docker-compose-plugin >/dev/null 2>&1; then
-            apt-get install -y docker-compose-plugin
+            apt-get install -y docker-compose-plugin || return 1
         elif apt-cache show docker-compose-v2 >/dev/null 2>&1; then
-            apt-get install -y docker-compose-v2
+            apt-get install -y docker-compose-v2 || return 1
         fi
         "${engine[@]}" compose version >/dev/null 2>&1 ||
             fail 'Для установленного Docker нужен плагин Docker Compose V2.'
@@ -77,7 +140,7 @@ ensure_docker() {
 
 [[ $(uname -s) == Linux ]] || fail 'Запустите установщик на Linux-сервере.'
 (( EUID == 0 )) || fail 'Запустите установщик от root или через sudo.'
-{ exec 3</dev/tty; } 2>/dev/null || fail 'Запустите установщик в интерактивном терминале.'
+{ exec 3<>/dev/tty; } 2>/dev/null || fail 'Запустите установщик в интерактивном терминале.'
 
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -106,8 +169,9 @@ fi
 
 cd -- "$project_dir"
 unset DOCKER_CONTEXT DOCKER_HOST
-printf '%s\n' '[2/5] YAML получен. Проверяю Docker Engine и Docker Compose ...'
-ensure_docker
+progress_log=$(mktemp "$project_dir/.install-progress.XXXXXX")
+run_animated '[2/5] YAML получен. Подготавливаю Docker ' ensure_docker ||
+    fail 'Не удалось подготовить Docker.'
 printf '%s\n' '[3/5] Проверяю конфигурацию Compose ...'
 compose=("${engine[@]}" compose --project-directory "$project_dir")
 if ! services=$("${compose[@]}" -f "$candidate" config --services 2>/dev/null); then
@@ -123,9 +187,9 @@ if [[ ! -e $compose_file ]]; then
 fi
 chmod 600 -- "$compose_file"
 
-printf '%s\n' '[4/5] YAML проверен и сохранён. Запускаю контейнер remnanode ...'
 compose+=(-f "$compose_file")
-if ! "${compose[@]}" up -d --wait --wait-timeout 120 remnanode; then
+if ! run_animated '[4/5] YAML сохранён. Запускаю контейнер remnanode ' \
+    "${compose[@]}" up -d --wait --wait-timeout 120 remnanode; then
     fail "Запуск Docker Compose завершился ошибкой. Конфигурация сохранена в $compose_file."
 fi
 "${compose[@]}" ps remnanode
