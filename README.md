@@ -7,7 +7,7 @@
 3. Выполните в интерактивной SSH-сессии команду ниже. При входе под `root` можно убрать `sudo`.
 
    ```bash
-   installer="$(curl --proto '=https' -fsSL https://raw.githubusercontent.com/Equinox-e/remnanode_installer/main/install.sh)" && sudo bash -c "$installer"
+   installer="$(curl --proto '=https' -fsSL https://raw.githubusercontent.com/Equinox-e/remnanode_installer/0cc22dbb12d61d27acfdeec27ad4848a99b78b49/install.sh)" && sudo bash -c "$installer"
    ```
 
 4. Вставьте YAML. С новой строки введите `END` и нажмите Enter. Терминал скрывает ввод, поскольку в YAML есть секретный ключ ноды.
