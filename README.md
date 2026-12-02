@@ -7,10 +7,10 @@
 3. Выполните в интерактивной SSH-сессии команду ниже. При входе под `root` можно убрать `sudo`.
 
    ```bash
-   installer="$(curl --proto '=https' -fsSL https://raw.githubusercontent.com/Equinox-e/remnanode_installer/0cc22dbb12d61d27acfdeec27ad4848a99b78b49/install.sh)" && sudo bash -c "$installer"
+   installer="$(curl --proto '=https' -fsSL https://raw.githubusercontent.com/Equinox-e/remnanode_installer/15369a631ce2503dd1a4518a87e37e857962b503/install.sh)" && sudo bash -c "$installer"
    ```
 
-4. Вставьте YAML. С новой строки введите `END` и нажмите Enter. Терминал скрывает ввод, поскольку в YAML есть секретный ключ ноды.
+4. Вставьте YAML. Сообщение `YAML поступает ...` появится после первой непустой строки. С новой строки введите `END` и нажмите Enter. Ввод скрыт, поскольку в YAML есть ключ ноды. Следите за этапами `[1/5]`–`[5/5]`. Последний статус подтверждает запуск контейнера.
 5. В панели нажмите **Next**, выберите **Config Profile**, нажмите **Create** и проверьте, что нода подключилась.
 
 Установщик сохраняет файл в `/opt/remnanode/docker-compose.yml` с правами `0600` и ждёт запуска сервиса `remnanode` в Docker Compose. Повторный запуск принимает тот же YAML. Другой YAML установщик отклоняет, если файл уже существует.
