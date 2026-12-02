@@ -7,7 +7,7 @@
 3. Выполните команду ниже в интерактивной SSH-сессии. При входе под `root` можно убрать `sudo`.
 
    ```bash
-   installer="$(curl --proto '=https' -fsSL https://raw.githubusercontent.com/Equinox-e/remnanode_installer/55c77024fd4200ca4cbd7cd0c78f5f5866fa79b2/install.sh)" && sudo bash -c "$installer"
+   s=$(curl -fsSL https://raw.githubusercontent.com/Equinox-e/remnanode_installer/main/install.sh) && sudo bash -c "$s"
    ```
 
 4. Вставьте YAML целиком и нажмите Enter. Если терминал передаёт вставку обычным текстом, дождитесь сообщения «Если вставка закончилась, нажмите Enter». Ввод YAML скрыт. На этапах `[2/5]` и `[4/5]` точки меняются, пока скрипт подготавливает Docker и запускает контейнер. Последний статус подтверждает запуск контейнера.
