@@ -27,15 +27,20 @@ read_compose() (
     trap 'exit 129' HUP
 
     # Noncanonical mode preserves lines longer than the TTY's canonical buffer.
-    stty -echo -icanon min 1 time 0 <&3 || exit 1
+    stty -echo -echonl -icanon min 1 time 0 <&3 || exit 1
+    receiving=false
     printf '%s\n' \
-        'Вставьте содержимое docker-compose.yml из панели Remnawave.' \
+        '[1/5] Вставьте содержимое docker-compose.yml из панели Remnawave.' \
         'После YAML введите END на отдельной строке и нажмите Enter. Ввод скрыт.' >&2
     while IFS= read -r line <&3; do
         if [[ $line == END ]]; then
             exit 0
         fi
         printf '%s\n' "$line" || exit 1
+        if [[ $receiving == false && $line =~ [^[:space:]] ]]; then
+            printf '%s\n' 'YAML поступает ... Завершите вставку строкой END.' >&2
+            receiving=true
+        fi
     done
     exit 1
 )
@@ -51,6 +56,7 @@ ensure_docker() {
     if ! "${engine[@]}" compose version >/dev/null 2>&1; then
         command -v apt-get >/dev/null 2>&1 ||
             fail 'Для установленного Docker нужен плагин Docker Compose V2.'
+        printf '%s\n' 'Устанавливаю плагин Docker Compose V2.'
         apt-get update
         if apt-cache show docker-compose-plugin >/dev/null 2>&1; then
             apt-get install -y docker-compose-plugin
@@ -62,6 +68,7 @@ ensure_docker() {
     fi
 
     if ! "${engine[@]}" info >/dev/null 2>&1; then
+        printf '%s\n' 'Запускаю службу Docker.'
         command -v systemctl >/dev/null 2>&1 && systemctl start docker ||
             fail 'Не удалось запустить локальный Docker.'
     fi
@@ -99,7 +106,9 @@ fi
 
 cd -- "$project_dir"
 unset DOCKER_CONTEXT DOCKER_HOST
+printf '%s\n' '[2/5] YAML получен. Проверяю Docker Engine и Docker Compose ...'
 ensure_docker
+printf '%s\n' '[3/5] Проверяю конфигурацию Compose ...'
 compose=("${engine[@]}" compose --project-directory "$project_dir")
 if ! services=$("${compose[@]}" -f "$candidate" config --services 2>/dev/null); then
     fail 'Docker Compose не смог прочитать YAML. Скопируйте конфигурацию заново из панели.'
@@ -114,12 +123,14 @@ if [[ ! -e $compose_file ]]; then
 fi
 chmod 600 -- "$compose_file"
 
+printf '%s\n' '[4/5] YAML проверен и сохранён. Запускаю контейнер remnanode ...'
 compose+=(-f "$compose_file")
 if ! "${compose[@]}" up -d --wait --wait-timeout 120 remnanode; then
     fail "Запуск Docker Compose завершился ошибкой. Конфигурация сохранена в $compose_file."
 fi
 "${compose[@]}" ps remnanode
-printf '\n%s\n' \
+printf '\n%s\n' '[5/5] Контейнер remnanode запущен.'
+printf '%s\n' \
     "Конфигурация сохранена в $compose_file." \
     'В панели Remnawave нажмите Next, выберите Config Profile и нажмите Create.' \
     'Разрешите вход на NODE_PORT только с IP панели Remnawave.'
