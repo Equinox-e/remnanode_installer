@@ -59,6 +59,44 @@ cleanup() {
     if [[ -n $progress_log ]]; then rm -f -- "$progress_log"; fi
 }
 
+read_plain_compose() {
+    local pending=$1 line status state=receiving
+    printf '%s\n' 'YAML поступает ...' >&2
+    # Without paste markers, Enter counts only after an idle prompt and a quiet line.
+    while :; do
+        if IFS= read -r -t 0.8 line <&3; then
+            if [[ $state == ready && -z $line ]]; then
+                state=confirming
+                continue
+            fi
+            if [[ $state == confirming ]]; then
+                printf '%s\n' "$pending" || return 1
+                pending=
+            fi
+            printf '%s\n' "$pending$line" || return 1
+            pending=
+            state=receiving
+        else
+            status=$?
+            (( status > 128 )) || return 1
+            if [[ $state == confirming ]]; then
+                if [[ -z $line ]]; then
+                    if [[ -n $pending ]]; then printf '%s\n' "$pending" || return 1; fi
+                    return 0
+                fi
+                printf '%s\n' "$pending" || return 1
+                pending=
+                state=receiving
+            fi
+            pending+=$line
+            if [[ $state == receiving ]]; then
+                printf '%s\n' 'Если вставка закончилась, нажмите Enter.' >&2
+                state=ready
+            fi
+        fi
+    done
+}
+
 read_compose() (
     tty_settings=$(stty -g <&3) || exit 1
     trap 'printf "\e[?2004l" >&3; stty "$tty_settings" <&3' EXIT
@@ -66,33 +104,34 @@ read_compose() (
     trap 'exit 143' TERM
     trap 'exit 129' HUP
 
-    # Bracketed paste distinguishes Enter from newlines inside the pasted YAML.
-    stty -echo -echonl -icanon min 1 time 0 <&3 || exit 1
+    stty -echo -echonl -icanon icrnl -igncr -inlcr min 1 time 0 <&3 || exit 1
     printf '\e[?2004h' >&3
     paste_start=$'\e[200~'
     paste_end=$'\e[201~'
-    paste_state=waiting
     receiving=false
     printf '%s\n' \
         '[1/5] Вставьте содержимое docker-compose.yml из панели Remnawave.' \
         'После вставки нажмите Enter. Ввод скрыт.' >&2
-    while IFS= read -r line <&3; do
-        case $paste_state in
-            waiting)
-                [[ -n $line ]] || exit 0
-                if [[ $line != "$paste_start"* ]]; then
-                    printf '%s\n' 'Терминал не обозначил границы вставки. Нажмите Ctrl+C и повторите в терминале с поддержкой bracketed paste.' >&2
-                    paste_state=unsupported
-                    continue
-                fi
-                line=${line#"$paste_start"}
-                paste_state=pasting
-                ;;
-            unsupported)
-                continue
-                ;;
-        esac
 
+    IFS= read -r -n 1 first <&3 || exit 1
+    [[ -n $first ]] || exit 0
+    if [[ $first != $'\e' ]]; then
+        read_plain_compose "$first"
+        exit $?
+    fi
+
+    # Bracketed paste distinguishes Enter from newlines inside the pasted YAML.
+    while IFS= read -r line <&3; do
+        if [[ -n $first ]]; then
+            line=$first$line
+            if [[ $line != "$paste_start"* ]]; then
+                printf '%s\n' "$line" || exit 1
+                read_plain_compose ''
+                exit $?
+            fi
+            line=${line#"$paste_start"}
+            first=
+        fi
         if [[ $line == *"$paste_end" ]]; then
             line=${line%"$paste_end"}
             if [[ -n $line ]]; then printf '%s\n' "$line" || exit 1; fi
