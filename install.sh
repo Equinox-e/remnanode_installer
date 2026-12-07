@@ -146,24 +146,50 @@ read_compose() (
     exit 1
 )
 
+with_apt_lock_retry() {
+    local output result remaining
+    local deadline=$((SECONDS + 300))
+    local lock_error='Could not get lock /var/(lib/(dpkg|apt)|cache/apt)/[^[:space:]]+.*(held by process|Resource temporarily unavailable)|dpkg (frontend|database|status database) lock (was locked|is locked) by another process'
+
+    while :; do
+        if output=$(LC_ALL=C "$@" 2>&1); then
+            if [[ -n $output ]]; then printf '%s\n' "$output"; fi
+            return 0
+        else
+            result=$?
+        fi
+
+        if ! grep -Eq "$lock_error" <<<"$output"; then
+            printf '%s\n' "$output" >&2
+            return "$result"
+        fi
+        remaining=$((deadline - SECONDS))
+        if (( remaining <= 0 )); then
+            printf '%s\n' "$output" 'APT занят другим процессом спустя 5 минут ожидания.' >&2
+            return "$result"
+        fi
+        sleep "$((remaining < 5 ? remaining : 5))" || return "$result"
+    done
+}
+
 ensure_docker() {
     if ! command -v docker >/dev/null 2>&1; then
         printf '%s\n' 'Устанавливаю Docker Engine и Compose из официального источника Docker.'
         docker_installer=$(mktemp) || return 1
         trap 'rm -f -- "$docker_installer"' EXIT
         curl --proto '=https' -fsSL --retry 3 https://get.docker.com -o "$docker_installer" || return 1
-        sh "$docker_installer" || return 1
+        with_apt_lock_retry sh "$docker_installer" || return 1
     fi
 
     if ! "${engine[@]}" compose version >/dev/null 2>&1; then
         command -v apt-get >/dev/null 2>&1 ||
             fail 'Для установленного Docker нужен плагин Docker Compose V2.'
         printf '%s\n' 'Устанавливаю плагин Docker Compose V2.'
-        apt-get update || return 1
+        with_apt_lock_retry apt-get update || return 1
         if apt-cache show docker-compose-plugin >/dev/null 2>&1; then
-            apt-get install -y docker-compose-plugin || return 1
+            with_apt_lock_retry apt-get install -y docker-compose-plugin || return 1
         elif apt-cache show docker-compose-v2 >/dev/null 2>&1; then
-            apt-get install -y docker-compose-v2 || return 1
+            with_apt_lock_retry apt-get install -y docker-compose-v2 || return 1
         fi
         "${engine[@]}" compose version >/dev/null 2>&1 ||
             fail 'Для установленного Docker нужен плагин Docker Compose V2.'

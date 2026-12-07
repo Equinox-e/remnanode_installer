@@ -1,6 +1,6 @@
 # RemnaNode Installer
 
-Устанавливает Remnawave Node на Linux-сервере из `docker-compose.yml`, скопированного из панели Remnawave. Требуются Bash, `curl` и доступ `root` или `sudo`. Если Docker отсутствует, установщик скачивает [официальный скрипт Docker](https://get.docker.com/).
+Устанавливает Remnawave Node на Linux-сервере из `docker-compose.yml`, скопированного из панели Remnawave. Требуются Bash, `curl` и доступ `root` или `sudo`. Если Docker отсутствует, установщик скачивает [официальный скрипт Docker](https://get.docker.com/). При блокировке APT другим процессом установщик ждёт до пяти минут и повторяет операцию.
 
 1. В панели Remnawave откройте **Nodes → Management → +**, заполните параметры ноды и нажмите **Copy docker-compose.yml**.
 2. В межсетевом экране сервера разрешите вход на `NODE_PORT` только с IP-адреса панели.
